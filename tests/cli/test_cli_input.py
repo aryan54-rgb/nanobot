@@ -5,7 +5,9 @@ from io import StringIO
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
-from prompt_toolkit.formatted_text import HTML
+from prompt_toolkit.formatted_text import HTML, to_formatted_text
+from prompt_toolkit.formatted_text.utils import fragment_list_to_text
+from rich.console import Console
 
 from nanobot.cli import stream as stream_mod
 from nanobot.cli import terminal
@@ -89,6 +91,30 @@ async def test_prompt_session_terminal_newline_sequences():
                     session.prompt_async("> ", set_exception_handler=False), timeout=10,
                 )
         assert result == expected, repr(raw_input)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["progress", "reasoning", "stream", "interactive"])
+async def test_cli_trace_preserves_literal_markup(mode, monkeypatch):
+    text = r"[/] [/repos/x] [/\\] [bold]literal[/bold]"
+    output = StringIO()
+    console = Console(file=output, width=100)
+    monkeypatch.setattr(terminal, "console", console)
+
+    if mode == "progress":
+        terminal._print_cli_progress_line(text, None)
+    elif mode == "reasoning":
+        terminal._print_cli_reasoning(text, None)
+    elif mode == "stream":
+        renderer = MagicMock(console=console)
+        await terminal._print_interactive_progress_line(text, None, renderer)
+    else:
+        with patch.object(terminal, "print_formatted_text") as write:
+            await terminal._print_interactive_progress_line(text, None)
+        output.write(fragment_list_to_text(to_formatted_text(write.call_args.args[0])))
+
+    prefix = "✻ " if mode == "reasoning" else "  ↳ "
+    assert output.getvalue().splitlines() == [prefix + text]
 
 
 @pytest.mark.asyncio
